@@ -1,6 +1,6 @@
 # 界面改版方案
 
-撰写日期：2026-12-11。状态：待实施。本方案只改界面与交互，不改教学逻辑、判定参数和弹道模型；`Docs/CoachingSources.md` 中的规则 ID 对应关系不受影响。
+撰写日期：2026-12-11。状态：第一期（2.1–2.6）与第二期（3.1、3.2）已实施并逐项提交；第三期 uGUI 迁移未开始。实施与方案有两处出入：收起面板的快捷键用反引号（`）而非 Tab（Tab 已被「观察球场」占用）；3.2 的回合小结做成 Feedback 面板内的时间线徽章行，而不是弹窗，「再来一回合 / 换个情境」沿用现有按钮。本方案只改界面与交互，不改教学逻辑、判定参数和弹道模型；`Docs/CoachingSources.md` 中的规则 ID 对应关系不受影响。
 
 参考来源：[Aim Lab 任务卡片](https://win.gg/news/kovaak-2-0-vs-aim-lab-which-is-the-best-aim-trainer/)、[Coach Board 战术板](https://www.coachboard.app/)、[KlipDraw 聚光灯](https://www.analysispro.com/klipdraw)、Chess.com Game Review 徽章、NBA 2K 分级颜色反馈、Duolingo 课程路径、[diegetic HUD 原则](https://www.cubix.co/blog/diegetic-vs-non-diegetic-hud-in-game-ui/)。
 
