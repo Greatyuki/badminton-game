@@ -11,7 +11,8 @@ public sealed partial class TacticalShotTrainer
     private Texture2D mapDotTexture;
     private Vector3 plannedPosition;
     private bool hasPlannedPosition;
-    private GUIStyle primaryButtonStyle, quietButtonStyle;
+    private GUIStyle primaryButtonStyle, quietButtonStyle, badgeStyle;
+    private Texture2D badgeTexture;
     [SerializeField, Tooltip("Use static button feedback instead of press motion.")]
     private bool reduceButtonMotion;
     private readonly System.Collections.Generic.Dictionary<string, ButtonFeedback> buttonFeedback =
@@ -72,6 +73,83 @@ public sealed partial class TacticalShotTrainer
         SetButtonBackgrounds(quietButtonStyle,
             MakeButtonTexture(new Color(0.04f, 0.065f, 0.095f)), hover, pressed, focused);
         SetButtonTextColors(quietButtonStyle, new Color(0.77f, 0.83f, 0.85f));
+        badgeTexture = MakeButtonTexture(Color.white);
+        badgeStyle = new GUIStyle(bodyStyle) {
+            fontSize = 13, fontStyle = FontStyle.Bold, wordWrap = false, alignment = TextAnchor.MiddleCenter
+        };
+    }
+
+    // Verdict badges read green when good, amber when acceptable and grey when weak;
+    // grey stays neutral because "difficult" is an estimate, not a failure.
+    private enum BadgeLevel { Good, Okay, Weak }
+
+    private static Color BadgeColor(BadgeLevel level)
+    {
+        switch (level)
+        {
+            case BadgeLevel.Good: return new Color(0.40f, 0.90f, 0.48f);
+            case BadgeLevel.Okay: return new Color(0.97f, 0.74f, 0.32f);
+            default: return new Color(0.66f, 0.72f, 0.78f);
+        }
+    }
+
+    private Rect BadgeRect(string text)
+    {
+        float width = badgeStyle.CalcSize(new GUIContent(text)).x + 22f;
+        return GUILayoutUtility.GetRect(width, 26f, GUILayout.MinWidth(width));
+    }
+
+    private void DrawBadge(Rect rect, string text, BadgeLevel level)
+    {
+        Color accent = BadgeColor(level);
+        Color previous = GUI.color;
+        GUI.color = new Color(accent.r, accent.g, accent.b, 0.20f);
+        GUI.DrawTexture(rect, badgeTexture);
+        Fill(new Rect(rect.x + 1f, rect.y + 4f, 3f, rect.height - 8f), accent);
+        GUI.color = accent;
+        GUI.Label(rect, text, badgeStyle);
+        GUI.color = previous;
+    }
+
+    // The badge carries the verdict at a glance; the detail line keeps the why.
+    private void VerdictBadge(string badge, BadgeLevel level, string detail)
+    {
+        DrawBadge(BadgeRect(badge), badge, level);
+        if (!string.IsNullOrEmpty(detail)) GUILayout.Label(detail, smallStyle);
+    }
+
+    private static BadgeLevel InterceptBadgeLevel(DoublesInterceptModel.PositionVerdict verdict)
+    {
+        switch (verdict)
+        {
+            case DoublesInterceptModel.PositionVerdict.Arrived: return BadgeLevel.Good;
+            case DoublesInterceptModel.PositionVerdict.Reasonable: return BadgeLevel.Okay;
+            default: return BadgeLevel.Weak;
+        }
+    }
+
+    private BadgeLevel ShotBadgeLevel() =>
+        ShotJudgementTitle.StartsWith("认可") ? BadgeLevel.Good :
+        ShotJudgementTitle.StartsWith("可行") ? BadgeLevel.Okay : BadgeLevel.Weak;
+
+    private string ShotBadgeText()
+    {
+        switch (ShotBadgeLevel())
+        {
+            case BadgeLevel.Good: return "认可";
+            case BadgeLevel.Okay: return "可行";
+            default: return "不建议";
+        }
+    }
+
+    private static BadgeLevel HandlingBadgeLevel(DoublesAnalysisLesson.Handling handling)
+    {
+        switch (handling)
+        {
+            case DoublesAnalysisLesson.Handling.Active: return BadgeLevel.Good;
+            case DoublesAnalysisLesson.Handling.Limited: return BadgeLevel.Okay;
+            default: return BadgeLevel.Weak;
+        }
     }
 
     private bool Button(string label, float height = 40f, bool primary = false, bool quiet = false) =>
@@ -380,8 +458,8 @@ public sealed partial class TacticalShotTrainer
             case Stage.ShotChoice:
                 if (Intercept != null)
                 {
-                    GUILayout.Label("取位 · " + DoublesInterceptModel.PositionVerdictName(InterceptVerdict), bodyStyle);
-                    GUILayout.Label(InterceptSummary, smallStyle);
+                    VerdictBadge(DoublesInterceptModel.PositionVerdictName(InterceptVerdict),
+                        InterceptBadgeLevel(InterceptVerdict), "取位 · " + InterceptSummary);
                     GUILayout.Space(8f);
                 }
                 GUILayout.Label(awaitingDirection ? "03 / 打向哪里？" : "02 / 这一拍打什么？", titleStyle);
@@ -409,11 +487,10 @@ public sealed partial class TacticalShotTrainer
                 break;
             case Stage.Verdict:
                 GUILayout.Label("本拍判断", titleStyle);
-                VerdictLine("取位 · " + DoublesInterceptModel.PositionVerdictName(InterceptVerdict), InterceptSummary,
-                    InterceptVerdict == DoublesInterceptModel.PositionVerdict.Arrived, InterceptVerdict == DoublesInterceptModel.PositionVerdict.Reasonable);
+                VerdictBadge(DoublesInterceptModel.PositionVerdictName(InterceptVerdict),
+                    InterceptBadgeLevel(InterceptVerdict), "取位 · " + InterceptSummary);
                 GUILayout.Space(8f);
-                VerdictLine("回球 · " + ShotJudgementTitle, ShotJudgement, ShotApproved,
-                    ShotJudgementTitle.StartsWith("可行"));
+                VerdictBadge(ShotBadgeText(), ShotBadgeLevel(), "回球 · " + ShotJudgement);
                 GUILayout.Space(8f);
                 if (Button("继续：看回球并回位", 44f, primary: true)) action = ContinueFromVerdict;
                 if (Button("重新取位", quiet: true)) action = RetryIntercept;
@@ -441,7 +518,9 @@ public sealed partial class TacticalShotTrainer
             case Stage.Feedback:
             case Stage.RallyEnded:
                 GUILayout.Label("06 / 本拍结果", titleStyle);
-                if (AnalysisReport != null) GUILayout.Label(AnalysisReport.Label, bodyStyle);
+                if (AnalysisReport != null)
+                    DrawBadge(BadgeRect(AnalysisReport.Label), AnalysisReport.Label,
+                        HandlingBadgeLevel(AnalysisReport.Level));
                 if (!string.IsNullOrEmpty(Consequence)) GUILayout.Label(Consequence, bodyStyle);
                 if (!string.IsNullOrEmpty(Instruction)) GUILayout.Label(Instruction, smallStyle);
                 GUILayout.Space(8f);
@@ -456,16 +535,6 @@ public sealed partial class TacticalShotTrainer
         }
         GUI.enabled = wasEnabled;
         if (IsPaused) GUILayout.Label("已暂停 · 按空格继续", smallStyle);
-    }
-
-    // Good verdicts read green, acceptable ones amber and weak ones red; the text carries the detail.
-    private void VerdictLine(string title, string detail, bool good, bool acceptable)
-    {
-        Color previous = GUI.color;
-        GUI.color = good ? new Color(0.62f, 1f, 0.66f) : acceptable ? new Color(1f, 0.82f, 0.45f) : new Color(1f, 0.6f, 0.56f);
-        GUILayout.Label(title, bodyStyle);
-        GUI.color = previous;
-        GUILayout.Label(detail, smallStyle);
     }
 
     private string InterceptReadout()
