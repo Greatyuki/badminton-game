@@ -25,6 +25,95 @@ public sealed partial class TacticalShotTrainer
     private static readonly string[] LessonLabels = {
         "变线与下一拍", "发短球后的网前分工", "接杀后的防守转进攻", "跟进与轮转", "搭档失位后的补位"
     };
+    private static readonly string[] LessonDescriptions = {
+        "直线、斜线、中路，比一比谁的下一拍更难处理。",
+        "发完短球，前场和后场各管哪里。",
+        "防住杀球之后，怎样把回合拉回来。",
+        "前后站位怎样随球轮转。",
+        "搭档不到位时，你往哪边补。"
+    };
+    private const string LessonProgressKeyPrefix = "TacticalTrainer.Lesson.";
+    private DoublesSituationLesson.Situation[] cardPreviews;
+
+    private static int LessonProgress(int index) =>
+        PlayerPrefs.GetInt(LessonProgressKeyPrefix + index + ".BestShot", 0);
+
+    private void RecordLessonProgress()
+    {
+        if (ShotNumber > LessonProgress(lessonIndex))
+        {
+            PlayerPrefs.SetInt(LessonProgressKeyPrefix + lessonIndex + ".BestShot", ShotNumber);
+            PlayerPrefs.Save();
+        }
+    }
+
+    // Aim Lab style task cards: name, one-line gist, court preview and progress marker.
+    private void DrawLessonCards(ref System.Action action)
+    {
+        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), welcomeShadeTexture, ScaleMode.StretchToFill, true);
+        if (cardPreviews == null)
+        {
+            cardPreviews = new DoublesSituationLesson.Situation[LessonLabels.Length];
+            for (int i = 0; i < cardPreviews.Length; i++)
+                cardPreviews[i] = DoublesAnalysisLesson.GetOpening((DoublesAnalysisLesson.Lesson)i);
+        }
+        float margin = Mathf.Max(24f, Screen.width * 0.06f);
+        GUI.Label(new Rect(margin, Screen.height * 0.10f, Screen.width - margin * 2f, 40f),
+            "选一个情境开始练", titleStyle);
+        GUI.Label(new Rect(margin, Screen.height * 0.10f + 34f, Screen.width - margin * 2f, 24f),
+            GreetingName() + "，每张卡片都是一种双打局面", smallStyle);
+        int columns = Screen.width >= 1500 ? 3 : 2;
+        int count = LessonLabels.Length;
+        int rows = (count + columns - 1) / columns;
+        const float cardWidth = 300f, gap = 18f;
+        float startX = Mathf.Max(margin, (Screen.width - (columns * cardWidth + (columns - 1) * gap)) * 0.5f);
+        float startY = Screen.height * 0.10f + 76f;
+        float cardHeight = Mathf.Clamp((Screen.height - startY - 34f - (rows - 1) * gap) / rows, 150f, 250f);
+        for (int i = 0; i < count; i++)
+        {
+            int index = i;
+            Rect card = new Rect(startX + (i % columns) * (cardWidth + gap),
+                startY + (i / columns) * (cardHeight + gap), cardWidth, cardHeight);
+            bool hover = card.Contains(Event.current.mousePosition);
+            Color previous = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, hover ? 1f : 0.82f);
+            GUI.DrawTexture(card, panelTexture);
+            if (hover) Fill(new Rect(card.x, card.y, card.width, 3f), new Color(0.91f, 0.65f, 0.29f));
+            GUI.color = previous;
+            GUI.Label(new Rect(card.x + 14f, card.y + 10f, card.width - 28f, 26f), LessonLabels[i], titleStyle);
+            GUI.Label(new Rect(card.x + 14f, card.y + 38f, card.width - 28f, 36f), LessonDescriptions[i], smallStyle);
+            DrawCardCourt(new Rect(card.x + 14f, card.y + 76f, card.width - 28f, cardHeight - 114f), cardPreviews[i]);
+            int best = LessonProgress(i);
+            previous = GUI.color;
+            GUI.color = best > 0 ? BadgeColor(BadgeLevel.Good) : new Color(0.72f, 0.76f, 0.74f);
+            GUI.Label(new Rect(card.x + 14f, card.yMax - 30f, card.width - 28f, 22f),
+                best > 0 ? "✓ 练到第 " + best + " 拍" : "还没练过", smallStyle);
+            GUI.color = previous;
+            if (GUI.enabled && hover && Event.current.type == EventType.MouseDown && Event.current.button == 0)
+            {
+                action = () => {
+                    pendingLesson = index;
+                    LoadSituation(index);
+                    configurationStep = 1;
+                };
+                Event.current.Use();
+            }
+        }
+        GUI.Label(new Rect(margin, startY + rows * (cardHeight + gap) + 4f, Screen.width - margin * 2f, 24f),
+            "点击卡片后，再选对手偏好", smallStyle);
+    }
+
+    // Static opening formation of a lesson, drawn with the same metre coordinates as the live map.
+    private void DrawCardCourt(Rect available, DoublesSituationLesson.Situation situation)
+    {
+        Rect court = DrawCourtBase(available);
+        MapDot(court, situation.OpponentAStart, new Color(1f, 0.40f, 0.36f), "A");
+        MapDot(court, situation.OpponentBStart, new Color(1f, 0.68f, 0.30f), "B");
+        MapDot(court, situation.PartnerStart, new Color(0.17f, 0.91f, 0.74f), "");
+        MapDot(court, situation.PlayerStart, new Color(0.30f, 0.68f, 1f), "");
+        MapDot(court, situation.Contact, Color.white, "");
+    }
+
     private static readonly string[] OpponentLabels = { "爱杀球", "压网前", "爱吊球" };
     private static readonly string[] DirectionLabels = { "直线", "斜线", "中路" };
 
@@ -326,6 +415,20 @@ public sealed partial class TacticalShotTrainer
             }
         }
         Rect panel = PanelRect();
+        if (configurationStep == 0)
+        {
+            // The lesson cards take the whole screen; the 3D view stays parked behind them.
+            System.Action pick = null;
+            DrawLessonCards(ref pick);
+            DrawTooltip();
+            GUI.enabled = wasEnabled;
+            if (pick != null)
+            {
+                pick.Invoke();
+                GUIUtility.keyboardControl = 0;
+            }
+            return;
+        }
         if ((Event.current.type == EventType.MouseDown && !panel.Contains(Event.current.mousePosition)) ||
             (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape))
             GUIUtility.keyboardControl = 0;
@@ -404,20 +507,6 @@ public sealed partial class TacticalShotTrainer
 
     private void DrawAnalysisControls(ref System.Action action, bool wasEnabled)
     {
-        if (configurationStep == 0)
-        {
-            GUILayout.Label("01 / 选择一个情境", titleStyle);
-            for (int i = 0; i < LessonLabels.Length; i++)
-            {
-                int index = i;
-                if (Button(LessonLabels[i])) action = () => {
-                    pendingLesson = index;
-                    LoadSituation(index);
-                    configurationStep = 1;
-                };
-            }
-            return;
-        }
         if (configurationStep == 1)
         {
             GUILayout.Label("02 / 选择对手偏好", titleStyle);
@@ -667,7 +756,8 @@ public sealed partial class TacticalShotTrainer
         }
     }
 
-    private void DrawMiniMap(Rect available)
+    // Court background, lines and side labels shared by the live mini map and lesson card previews.
+    private Rect DrawCourtBase(Rect available)
     {
         Fill(available, new Color(0.025f, 0.075f, 0.085f));
         float height = Mathf.Min(available.height - 28f, (available.width - 56f) * 13.4f / 6.1f);
@@ -687,6 +777,12 @@ public sealed partial class TacticalShotTrainer
         MapLine(court, new Vector3(0, 0, -3.2f), new Vector3(0, 0, 3.2f), new Color(0.96f, 0.85f, 0.61f), 2.5f);
         GUI.Label(new Rect(available.x + 8f, available.y + 4f, 48f, 22f), "对方", smallStyle);
         GUI.Label(new Rect(available.x + 8f, available.yMax - 25f, 48f, 22f), "己方", smallStyle);
+        return court;
+    }
+
+    private void DrawMiniMap(Rect available)
+    {
+        Rect court = DrawCourtBase(available);
 
         bool intercepting = configurationStep >= 2 && CurrentStage == Stage.Intercept;
         // The 3x3 grid stays implicit: the best zone is revealed only by the hint or by the verdict.

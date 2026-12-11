@@ -460,6 +460,7 @@ public sealed partial class TacticalShotTrainer : MonoBehaviour
         Response.Partner = PartnerPosition;
         returnRoute = DoublesAnalysisLesson.SelectReturn(Exchange, SelectedOpponent, branchSeed);
         AnalysisReport = DoublesAnalysisLesson.Assess(Exchange, returnRoute, PlayerPosition);
+        RecordLessonProgress();
         UpdateFootPoseForContact(returnRoute.Contact);
         Consequence = AnalysisReport.Consequence;
         Instruction = AnalysisReport.Instruction;
