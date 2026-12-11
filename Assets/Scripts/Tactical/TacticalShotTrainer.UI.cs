@@ -12,6 +12,7 @@ public sealed partial class TacticalShotTrainer
     private Vector3 plannedPosition;
     private bool hasPlannedPosition;
     private float decisionChangedAt;
+    private bool panelCollapsed;
     private GUIStyle primaryButtonStyle, quietButtonStyle, badgeStyle;
     private Texture2D badgeTexture;
     [SerializeField, Tooltip("Use static button feedback instead of press motion.")]
@@ -432,25 +433,6 @@ public sealed partial class TacticalShotTrainer
             else if (CurrentStage == Stage.Feedback && AnalysisReport != null)
                 ShowToast(AnalysisReport.Label, HandlingBadgeLevel(AnalysisReport.Level), Consequence);
         }
-        if (configurationStep == 0)
-        {
-            // The lesson cards take the whole screen; the 3D view stays parked behind them.
-            System.Action pick = null;
-            DrawLessonCards(ref pick);
-            DrawTooltip();
-            GUI.enabled = wasEnabled;
-            if (pick != null)
-            {
-                pick.Invoke();
-                GUIUtility.keyboardControl = 0;
-            }
-            return;
-        }
-        if ((Event.current.type == EventType.MouseDown && !panel.Contains(Event.current.mousePosition)) ||
-            (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape))
-            GUIUtility.keyboardControl = 0;
-        GUI.DrawTexture(panel, panelTexture, ScaleMode.StretchToFill, true);
-        Fill(new Rect(panel.x, panel.y, 3f, panel.height), new Color(0.89f, 0.62f, 0.2f, 0.9f));
         string decisionKey = configurationStep + ":" + CurrentStage + ":" + awaitingDirection + ":" + EditingPartnerPosition + ":" + ShotNumber;
         if (decisionKey != lastDecisionKey)
         {
@@ -460,6 +442,34 @@ public sealed partial class TacticalShotTrainer
             lastDecisionKey = decisionKey;
             decisionChangedAt = Time.realtimeSinceStartup;
         }
+        if (configurationStep == 0)
+        {
+            // The lesson cards take the whole screen; the 3D view stays parked behind them.
+            System.Action pick = null;
+            DrawLessonCards(ref pick);
+            DrawTooltip();
+            DrawToast();
+            GUI.enabled = wasEnabled;
+            if (pick != null)
+            {
+                pick.Invoke();
+                GUIUtility.keyboardControl = 0;
+            }
+            return;
+        }
+        if (panelCollapsed)
+        {
+            DrawCollapsedHud();
+            DrawTooltip();
+            DrawToast();
+            GUI.enabled = wasEnabled;
+            return;
+        }
+        if ((Event.current.type == EventType.MouseDown && !panel.Contains(Event.current.mousePosition)) ||
+            (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape))
+            GUIUtility.keyboardControl = 0;
+        GUI.DrawTexture(panel, panelTexture, ScaleMode.StretchToFill, true);
+        Fill(new Rect(panel.x, panel.y, 3f, panel.height), new Color(0.89f, 0.62f, 0.2f, 0.9f));
         GUILayout.BeginArea(new Rect(panel.x + 14f, panel.y + 14f, panel.width - 28f, panel.height - 28f));
         GUILayout.Label("双打 · 一拍一选", titleStyle);
         GUILayout.Label(configurationStep < 2 ? GreetingName() + "，先选情境，再进入回合" :
@@ -467,7 +477,9 @@ public sealed partial class TacticalShotTrainer
         DrawStepProgress();
         float previewHeight = Mathf.Clamp(Screen.height * 0.39f, 170f, 330f);
         DrawMiniMap(GUILayoutUtility.GetRect(80f, previewHeight, GUILayout.ExpandWidth(true)));
-        GUILayout.Space(8f);
+        GUILayout.Space(4f);
+        if (Button("收起面板 `", 26f, quiet: true)) action = TogglePanelCollapsed;
+        GUILayout.Space(6f);
         scroll = GUILayout.BeginScrollView(scroll);
         DrawAnalysisControls(ref action, wasEnabled);
         GUILayout.EndScrollView();
@@ -645,6 +657,32 @@ public sealed partial class TacticalShotTrainer
         if (IsPaused) GUILayout.Label("已暂停 · 按空格继续", smallStyle);
     }
 
+    private void TogglePanelCollapsed()
+    {
+        panelCollapsed = !panelCollapsed;
+        ConfigureViewport();
+    }
+
+    // Collapsed HUD: a slim strip with shot context and the latest verdict badge,
+    // plus a small clickable map at the bottom right for placement.
+    private void DrawCollapsedHud()
+    {
+        Fill(new Rect(0f, 0f, Screen.width, 44f), new Color(0.03f, 0.05f, 0.07f, 0.85f));
+        GUI.Label(new Rect(14f, 10f, 320f, 26f),
+            DoublesAnalysisLesson.LessonName(SelectedLesson) + " · 第 " + ShotNumber + " 拍", bodyStyle);
+        if (!string.IsNullOrEmpty(toastBadge))
+        {
+            float badgeWidth = badgeStyle.CalcSize(new GUIContent(toastBadge)).x + 22f;
+            DrawBadge(new Rect(344f, 9f, badgeWidth, 26f), toastBadge, toastLevel);
+        }
+        GUILayout.BeginArea(new Rect(Screen.width - 150f, 6f, 136f, 32f));
+        if (Button("展开面板 `", 28f, quiet: true)) TogglePanelCollapsed();
+        GUILayout.EndArea();
+        float mapWidth = Mathf.Min(220f, Screen.width * 0.2f);
+        float mapHeight = (mapWidth - 56f) * 13.4f / 6.1f + 28f;
+        DrawMiniMap(new Rect(Screen.width - mapWidth - 12f, Screen.height - mapHeight - 12f, mapWidth, mapHeight));
+    }
+
     private string InterceptReadout()
     {
         Vector3 feet = hasPlannedPosition ? plannedPosition : PlayerPosition;
@@ -678,7 +716,7 @@ public sealed partial class TacticalShotTrainer
         string cue = IsMotionDemo ? DemoPhase
             : CurrentStage == Stage.ShotChoice ? "触球高度 " + Situation.Contact.y.ToString("0.0") + " m"
             : "第 " + ShotNumber + " 拍";
-        float width = Mathf.Max(50f, Mathf.Min(240f, PanelRect().x - 28f));
+        float width = Mathf.Max(50f, Mathf.Min(240f, view.pixelRect.width - 28f));
         Rect bounds = new Rect(12f, Screen.height - 42f, width, 30f);
         Fill(bounds, new Color(0.095f, 0.115f, 0.105f, 0.88f));
         GUI.Label(new Rect(bounds.x + 8f, bounds.y + 4f, bounds.width - 16f, 24f), cue, smallStyle);
@@ -707,7 +745,7 @@ public sealed partial class TacticalShotTrainer
         float badgeWidth = badgeStyle.CalcSize(new GUIContent(toastBadge)).x + 22f;
         float width = badgeWidth + 10f + textWidth + 28f;
         float height = Mathf.Max(44f, textHeight + 18f);
-        float x = Mathf.Max(12f, (PanelRect().x - width) * 0.5f);
+        float x = Mathf.Max(12f, (view.pixelRect.width - width) * 0.5f);
         Rect box = new Rect(x, 40f, width, height);
         Color previous = GUI.color;
         GUI.color = new Color(1f, 1f, 1f, alpha);

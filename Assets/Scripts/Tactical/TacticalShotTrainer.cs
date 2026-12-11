@@ -171,6 +171,7 @@ public sealed partial class TacticalShotTrainer : MonoBehaviour
         }
         // Setup is a sequence of choices, so the rally cannot run behind its cards.
         if (configurationStep < 2) return;
+        if (Pressed(Keyboard.current?.backquoteKey)) { TogglePanelCollapsed(); return; }
         if (IsMotionDemo)
         {
             if (Pressed(Keyboard.current?.escapeKey)) CloseMotionDemo();
@@ -682,7 +683,7 @@ public sealed partial class TacticalShotTrainer : MonoBehaviour
     {
         lastWidth = Screen.width;
         lastHeight = Screen.height;
-        float panelWidth = PanelWidth();
+        float panelWidth = panelCollapsed ? 0f : PanelWidth();
         float target = Mathf.Max(0.2f, (Screen.width - panelWidth - 8f) / Mathf.Max(1, Screen.width));
         float width = target;
         if (!welcomeDone)
