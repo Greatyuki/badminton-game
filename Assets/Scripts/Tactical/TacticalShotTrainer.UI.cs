@@ -11,6 +11,7 @@ public sealed partial class TacticalShotTrainer
     private Texture2D mapDotTexture;
     private Vector3 plannedPosition;
     private bool hasPlannedPosition;
+    private float decisionChangedAt;
     private GUIStyle primaryButtonStyle, quietButtonStyle, badgeStyle;
     private Texture2D badgeTexture;
     [SerializeField, Tooltip("Use static button feedback instead of press motion.")]
@@ -457,6 +458,7 @@ public sealed partial class TacticalShotTrainer
             GUIUtility.keyboardControl = 0;
             hasPlannedPosition = false;
             lastDecisionKey = decisionKey;
+            decisionChangedAt = Time.realtimeSinceStartup;
         }
         GUILayout.BeginArea(new Rect(panel.x + 14f, panel.y + 14f, panel.width - 28f, panel.height - 28f));
         GUILayout.Label("双打 · 一拍一选", titleStyle);
@@ -830,6 +832,10 @@ public sealed partial class TacticalShotTrainer
         return court;
     }
 
+    // Spotlight: players not involved in the current shot fade to a dim ghost.
+    private static Color Dim(Color color, bool dim) =>
+        dim ? new Color(color.r, color.g, color.b, 0.28f) : color;
+
     private void DrawMiniMap(Rect available)
     {
         Rect court = DrawCourtBase(available);
@@ -844,13 +850,21 @@ public sealed partial class TacticalShotTrainer
                 new Color(0.4f, 1f, 0.45f, 0.24f));
         if (intercepting)
         {
-            MapFlight(court, Situation, DoublesInterceptModel.LandingT(Situation), new Color(1f, 1f, 1f, 0.55f));
+            MapFlightAnimated(court, Situation, DoublesInterceptModel.LandingT(Situation), new Color(1f, 1f, 1f, 0.55f), 0f);
             MapDot(court, DoublesInterceptModel.Position(Situation, DoublesInterceptModel.LandingT(Situation)), Color.white, "落点");
         }
-        if (Response != null) MapLine(court, Situation.Contact, Response.Landing, new Color(0.96f, 0.72f, 0.30f), 2f);
+        if (Response != null) MapAnimatedLine(court, Situation.Contact, Response.Landing, new Color(0.96f, 0.72f, 0.30f), 2f, 0.12f);
         if (SelectedReturn != null && (CurrentStage == Stage.OpponentReturn || CurrentStage == Stage.Feedback))
-            MapLine(court, SelectedReturn.Start, SelectedReturn.Contact, new Color(0.79f, 0.61f, 1f), 2f);
-        MapDot(court, PlayerPosition, new Color(0.30f, 0.68f, 1f), "你",
+            MapAnimatedLine(court, SelectedReturn.Start, SelectedReturn.Contact, new Color(0.79f, 0.61f, 1f), 2f, 0.24f);
+        bool dimYou = false, dimPartner = false, dimOpponents = false;
+        switch (CurrentStage)
+        {
+            case Stage.Incoming: dimPartner = dimOpponents = true; break;
+            case Stage.ShotChoice:
+            case Stage.Verdict: dimOpponents = true; break;
+            case Stage.OpponentReturn: dimYou = dimPartner = true; break;
+        }
+        MapDot(court, PlayerPosition, Dim(new Color(0.30f, 0.68f, 1f), dimYou), "你",
             (CurrentStage == Stage.RecoveryChoice && !EditingPartnerPosition) || intercepting);
         if (intercepting)
         {
@@ -860,11 +874,11 @@ public sealed partial class TacticalShotTrainer
             MapLine(court, feet, interceptPreview.Contact, reach, 1.5f);
             MapDot(court, interceptPreview.Contact, reach, "击球点");
         }
-        MapDot(court, PartnerPosition, new Color(0.17f, 0.91f, 0.74f), "搭档",
+        MapDot(court, PartnerPosition, Dim(new Color(0.17f, 0.91f, 0.74f), dimPartner), "搭档",
             CurrentStage == Stage.RecoveryChoice && EditingPartnerPosition);
         Transform a = markers.Find("OPPONENT A"), b = markers.Find("OPPONENT B");
-        if (a != null) MapDot(court, a.localPosition, new Color(1f, 0.40f, 0.36f), "A");
-        if (b != null) MapDot(court, b.localPosition, new Color(1f, 0.68f, 0.30f), "B");
+        if (a != null) MapDot(court, a.localPosition, Dim(new Color(1f, 0.40f, 0.36f), dimOpponents), "A");
+        if (b != null) MapDot(court, b.localPosition, Dim(new Color(1f, 0.68f, 0.30f), dimOpponents), "B");
         if (shuttle != null) MapDot(court, shuttle.localPosition, Color.white, "");
         if (hasPlannedPosition)
         {
@@ -898,6 +912,19 @@ public sealed partial class TacticalShotTrainer
         Fill(Rect.MinMaxRect(min.x, min.y, max.x, max.y), color);
     }
 
+    // KlipDraw style chained reveal: each route line grows in over 0.4 s, staggered by delay.
+    private float LineReveal(float delay)
+    {
+        if (reduceButtonMotion) return 1f;
+        return EaseOutBezier(Mathf.Clamp01((Time.realtimeSinceStartup - decisionChangedAt - delay) / 0.4f));
+    }
+
+    private void MapAnimatedLine(Rect court, Vector3 from, Vector3 to, Color color, float thickness, float delay)
+    {
+        float reveal = LineReveal(delay);
+        if (reveal > 0f) MapLine(court, from, Vector3.Lerp(from, to, reveal), color, thickness);
+    }
+
     private void MapFlight(Rect court, DoublesSituationLesson.Situation situation, float toT, Color color)
     {
         Vector3 previous = DoublesInterceptModel.Position(situation, 0f);
@@ -907,6 +934,12 @@ public sealed partial class TacticalShotTrainer
             MapLine(court, previous, point, color, 1.5f);
             previous = point;
         }
+    }
+
+    private void MapFlightAnimated(Rect court, DoublesSituationLesson.Situation situation, float toT, Color color, float delay)
+    {
+        float reveal = LineReveal(delay);
+        if (reveal > 0f) MapFlight(court, situation, toT * reveal, color);
     }
 
 }
