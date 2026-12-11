@@ -1,0 +1,580 @@
+using UnityEngine;
+using Shot = DoublesSituationLesson.Shot;
+
+public sealed partial class TacticalShotTrainer
+{
+    private int configurationStep;
+    private bool awaitingDirection;
+    private Shot pendingShot;
+    private int pendingLesson, pendingOpponent;
+    private string lastDecisionKey;
+    private Texture2D mapDotTexture;
+    private Vector3 plannedPosition;
+    private bool hasPlannedPosition;
+    private GUIStyle primaryButtonStyle, quietButtonStyle;
+    [SerializeField, Tooltip("Use static button feedback instead of press motion.")]
+    private bool reduceButtonMotion;
+    private readonly System.Collections.Generic.Dictionary<string, ButtonFeedback> buttonFeedback =
+        new System.Collections.Generic.Dictionary<string, ButtonFeedback>();
+    private sealed class ButtonFeedback
+    {
+        public float Scale = 1f, From = 1f, Target = 1f, Started;
+    }
+    private Texture2D panelTexture;
+    private static readonly string[] LessonLabels = {
+        "变线与下一拍", "发短球后的网前分工", "接杀后的防守转进攻", "跟进与轮转", "搭档失位后的补位"
+    };
+    private static readonly string[] OpponentLabels = { "爱杀球", "压网前", "爱吊球" };
+    private static readonly string[] DirectionLabels = { "直线", "斜线", "中路" };
+
+    private Rect PanelRect()
+    {
+        float width = Mathf.Min(420f, Screen.width * 0.42f);
+        return new Rect(Screen.width - width, 0f, width, Mathf.Max(100f, Screen.height));
+    }
+
+    private void PrepareStyles()
+    {
+        if (bodyStyle != null) return;
+        if (uiFont == null) uiFont = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "SimHei", "Noto Sans CJK SC", "Arial" }, 18);
+        bodyStyle = new GUIStyle(GUI.skin.label) { font = uiFont, fontSize = 15, wordWrap = true };
+        bodyStyle.normal.textColor = new Color(0.93f, 0.94f, 0.93f);
+        titleStyle = new GUIStyle(bodyStyle) { fontSize = 20, fontStyle = FontStyle.Bold };
+        smallStyle = new GUIStyle(bodyStyle) { fontSize = 13 };
+        smallStyle.normal.textColor = new Color(0.72f, 0.76f, 0.74f);
+        buttonStyle = new GUIStyle(GUI.skin.button) {
+            font = uiFont, fontSize = 15, wordWrap = true,
+            padding = new RectOffset(12, 12, 10, 10),
+            margin = new RectOffset(3, 3, 4, 4),
+            alignment = TextAnchor.MiddleCenter,
+            border = new RectOffset(10, 10, 10, 10)
+        };
+        Texture2D normal = MakeButtonTexture(new Color(0.075f, 0.12f, 0.16f));
+        Texture2D hover = MakeButtonTexture(new Color(0.11f, 0.18f, 0.22f));
+        Texture2D pressed = MakeButtonTexture(new Color(0.045f, 0.085f, 0.12f));
+        Texture2D focused = MakeButtonTexture(new Color(0.10f, 0.17f, 0.21f), new Color(0.48f, 0.79f, 0.92f));
+        panelTexture = MakePanelTexture();
+        mapDotTexture = MakeMapDotTexture();
+        SetButtonBackgrounds(buttonStyle, normal, hover, pressed, focused);
+        buttonStyle.normal.textColor = new Color(0.9f, 0.93f, 0.9f);
+        buttonStyle.hover.textColor = Color.white;
+        buttonStyle.active.textColor = Color.white;
+        primaryButtonStyle = new GUIStyle(buttonStyle) { fontStyle = FontStyle.Bold };
+        SetButtonBackgrounds(primaryButtonStyle,
+            MakeButtonTexture(new Color(0.91f, 0.65f, 0.29f)),
+            MakeButtonTexture(new Color(1f, 0.75f, 0.38f)),
+            MakeButtonTexture(new Color(0.78f, 0.52f, 0.21f)),
+            MakeButtonTexture(new Color(0.91f, 0.65f, 0.29f), Color.white));
+        SetButtonTextColors(primaryButtonStyle, new Color(0.08f, 0.065f, 0.04f));
+        quietButtonStyle = new GUIStyle(buttonStyle) { fontSize = 13 };
+        SetButtonBackgrounds(quietButtonStyle,
+            MakeButtonTexture(new Color(0.04f, 0.065f, 0.095f)), hover, pressed, focused);
+        SetButtonTextColors(quietButtonStyle, new Color(0.77f, 0.83f, 0.85f));
+    }
+
+    private bool Button(string label, float height = 40f, bool primary = false, bool quiet = false) =>
+        DrawButton(new GUIContent(label), primary ? primaryButtonStyle : quiet ? quietButtonStyle : buttonStyle,
+            GUILayout.MinHeight(Mathf.Max(36f, height)), GUILayout.ExpandWidth(true));
+
+    private static void SetButtonTextColors(GUIStyle style, Color color)
+    {
+        style.normal.textColor = style.hover.textColor = style.active.textColor = style.focused.textColor = color;
+    }
+
+    private bool DrawButton(GUIContent content, GUIStyle style, params GUILayoutOption[] options)
+    {
+        Rect rect = GUILayoutUtility.GetRect(content, style, options);
+        int id = GUIUtility.GetControlID(FocusType.Keyboard, rect);
+        Event evt = Event.current;
+        bool inside = rect.Contains(evt.mousePosition);
+        bool clicked = false;
+        // Capture the pointer until release; a drag outside cancels without changing the hit area.
+        switch (evt.GetTypeForControl(id))
+        {
+            case EventType.MouseDown:
+                if (GUI.enabled && inside && evt.button == 0)
+                {
+                    GUIUtility.hotControl = id;
+                    GUIUtility.keyboardControl = id;
+                    evt.Use();
+                }
+                break;
+            case EventType.MouseUp:
+                if (GUIUtility.hotControl == id && evt.button == 0)
+                {
+                    GUIUtility.hotControl = 0;
+                    clicked = GUI.enabled && inside;
+                    evt.Use();
+                }
+                break;
+            case EventType.KeyDown:
+                if (GUI.enabled && GUIUtility.keyboardControl == id &&
+                    (evt.keyCode == KeyCode.Space || evt.keyCode == KeyCode.Return || evt.keyCode == KeyCode.KeypadEnter))
+                {
+                    clicked = true;
+                    evt.Use();
+                }
+                break;
+        }
+        if (clicked) GUI.changed = true;
+
+        // Keep tooltip handling native, including inside the scroll view.
+        if (!string.IsNullOrEmpty(content.tooltip)) GUI.Label(rect, new GUIContent("", content.tooltip), GUIStyle.none);
+        string key = content.text + "|" + content.tooltip;
+        if (!buttonFeedback.TryGetValue(key, out ButtonFeedback feedback))
+        {
+            feedback = new ButtonFeedback();
+            buttonFeedback.Add(key, feedback);
+        }
+        bool held = GUI.enabled && GUIUtility.hotControl == id && inside;
+        float target = held && !reduceButtonMotion ? 0.97f : 1f;
+        float now = Time.realtimeSinceStartup;
+        // Re-target from the current scale, so quick repeated presses never jump.
+        if (target != feedback.Target)
+        {
+            feedback.From = feedback.Scale;
+            feedback.Target = target;
+            feedback.Started = now;
+        }
+        if (evt.type == EventType.Repaint)
+        {
+            float t = Mathf.Clamp01((now - feedback.Started) / 0.12f);
+            // Cubic-bezier(0.23, 1, 0.32, 1), the shared design-engineering ease-out.
+            float lo = 0f, hi = 1f;
+            for (int i = 0; i < 12; i++)
+            {
+                float u = (lo + hi) * 0.5f, v = 1f - u;
+                float x = 3f * v * v * u * 0.23f + 3f * v * u * u * 0.32f + u * u * u;
+                if (x < t) lo = u; else hi = u;
+            }
+            float curve = 1f - Mathf.Pow(1f - (lo + hi) * 0.5f, 3f);
+            feedback.Scale = reduceButtonMotion || !GUI.enabled ? 1f : Mathf.Lerp(feedback.From, feedback.Target, curve);
+            Matrix4x4 matrix = GUI.matrix;
+            Color color = GUI.color;
+            if (!GUI.enabled) GUI.color = color * new Color(1f, 1f, 1f, 0.75f);
+            GUIUtility.ScaleAroundPivot(Vector2.one * feedback.Scale, rect.center);
+            bool hover = GUI.enabled && inside && evt.pointerType == PointerType.Mouse &&
+                (GUIUtility.hotControl == 0 || GUIUtility.hotControl == id);
+            style.Draw(rect, content, hover, held, false, GUI.enabled && GUIUtility.keyboardControl == id);
+            GUI.matrix = matrix;
+            GUI.color = color;
+        }
+        return clicked;
+    }
+
+    private void SetButtonBackgrounds(GUIStyle style, Texture2D normal, Texture2D hover, Texture2D active, Texture2D focused)
+    {
+        style.normal.background = normal;
+        style.hover.background = hover;
+        style.active.background = active;
+        style.focused.background = focused;
+    }
+
+    private Texture2D MakeButtonTexture(Color baseColor, Color? outline = null)
+    {
+        const int width = 64, height = 64;
+        const float radius = 10f;
+        var texture = new Texture2D(width, height, TextureFormat.RGBA32, false) {
+            name = "Tactical UI button", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp,
+            hideFlags = HideFlags.HideAndDontSave
+        };
+        uiTextures.Add(texture);
+        Color[] pixels = new Color[width * height];
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            Vector2 q = new Vector2(Mathf.Abs(x + 0.5f - width * 0.5f) - (width * 0.5f - radius),
+                Mathf.Abs(y + 0.5f - height * 0.5f) - (height * 0.5f - radius));
+            float distance = new Vector2(Mathf.Max(q.x, 0f), Mathf.Max(q.y, 0f)).magnitude +
+                Mathf.Min(Mathf.Max(q.x, q.y), 0f) - radius;
+            Color face = Color.Lerp(baseColor * 0.96f, baseColor, y / (float)(height - 1));
+            Color edge = outline ?? Color.Lerp(baseColor, Color.white, 0.13f);
+            Color color = Color.Lerp(face, edge, Mathf.Clamp01(distance + 1.5f));
+            color.a = Mathf.Clamp01(0.5f - distance);
+            pixels[y * width + x] = color;
+        }
+
+        texture.SetPixels(pixels);
+        texture.Apply(false, true);
+        return texture;
+    }
+
+    private Texture2D MakePanelTexture()
+    {
+        const int width = 32, height = 128;
+        var texture = new Texture2D(width, height, TextureFormat.RGBA32, false) {
+            name = "Tactical UI panel", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp,
+            hideFlags = HideFlags.HideAndDontSave
+        };
+        uiTextures.Add(texture);
+        Color[] pixels = new Color[width * height];
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            float topLight = 0.012f * (1f - y / (float)(height - 1));
+            float sideLight = 0.008f * (1f - x / (float)(width - 1));
+            pixels[y * width + x] = new Color(0.025f + topLight + sideLight, 0.045f + topLight + sideLight,
+                0.072f + topLight + sideLight, 0.96f);
+        }
+        texture.SetPixels(pixels);
+        texture.Apply(false, true);
+        return texture;
+    }
+
+    private void OnGUI()
+    {
+        if (!initialized || Situation == null || !Application.isPlaying) return;
+        PrepareStyles();
+        System.Action action = null;
+        bool wasEnabled = GUI.enabled;
+        Rect panel = PanelRect();
+        if ((Event.current.type == EventType.MouseDown && !panel.Contains(Event.current.mousePosition)) ||
+            (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape))
+            GUIUtility.keyboardControl = 0;
+        GUI.DrawTexture(panel, panelTexture, ScaleMode.StretchToFill, true);
+        Fill(new Rect(panel.x, panel.y, 3f, panel.height), new Color(0.89f, 0.62f, 0.2f, 0.9f));
+        string decisionKey = configurationStep + ":" + CurrentStage + ":" + awaitingDirection + ":" + EditingPartnerPosition + ":" + ShotNumber;
+        if (decisionKey != lastDecisionKey)
+        {
+            scroll = Vector2.zero;
+            GUIUtility.keyboardControl = 0;
+            hasPlannedPosition = false;
+            lastDecisionKey = decisionKey;
+        }
+        GUILayout.BeginArea(new Rect(panel.x + 14f, panel.y + 14f, panel.width - 28f, panel.height - 28f));
+        GUILayout.Label("双打 · 一拍一选", titleStyle);
+        GUILayout.Label(configurationStep < 2 ? "先选情境，再进入回合" :
+            DoublesAnalysisLesson.LessonName(SelectedLesson) + " · 第 " + ShotNumber + " 拍", smallStyle);
+        DrawStepProgress();
+        float previewHeight = Mathf.Clamp(Screen.height * 0.39f, 170f, 330f);
+        DrawMiniMap(GUILayoutUtility.GetRect(80f, previewHeight, GUILayout.ExpandWidth(true)));
+        GUILayout.Space(8f);
+        scroll = GUILayout.BeginScrollView(scroll);
+        DrawAnalysisControls(ref action, wasEnabled);
+        GUILayout.EndScrollView();
+        GUILayout.EndArea();
+        GUI.enabled = wasEnabled;
+        DrawOrientationCue();
+        DrawTooltip();
+        if (action != null)
+        {
+            Stage previousStage = CurrentStage;
+            bool previousDemo = IsMotionDemo;
+            int previousConfiguration = configurationStep;
+            action.Invoke();
+            if (CurrentStage != previousStage || IsMotionDemo != previousDemo || configurationStep != previousConfiguration)
+                GUIUtility.keyboardControl = 0;
+        }
+    }
+
+    private void DrawStepProgress()
+    {
+        string[] steps = { "准备", "回球", "回位", "结果" };
+        int current = configurationStep < 2 ? 0 : CurrentStage == Stage.Feedback || CurrentStage == Stage.RallyEnded ? 3
+            : CurrentStage == Stage.Outgoing || CurrentStage == Stage.RecoveryChoice || CurrentStage == Stage.OpponentReturn ? 2 : 1;
+        Rect row = GUILayoutUtility.GetRect(80f, 28f, GUILayout.ExpandWidth(true));
+        for (int i = 0; i < steps.Length; i++)
+        {
+            float width = row.width / steps.Length;
+            Rect item = new Rect(row.x + i * width, row.y, width - 5f, 24f);
+            Fill(new Rect(item.x, item.yMax - 2f, item.width, 2f), i <= current
+                ? new Color(0.91f, 0.65f, 0.29f) : new Color(0.15f, 0.20f, 0.24f));
+            GUI.Label(item, (i < current ? "✓ " : "") + steps[i], i == current ? bodyStyle : smallStyle);
+        }
+        GUILayout.Space(6f);
+    }
+
+    private void SelectShotOption(int index)
+    {
+        if (configurationStep < 2 || CurrentStage != Stage.ShotChoice || paused || awaitingDirection ||
+            index < 0 || index >= Situation.Options.Length) return;
+        pendingShot = Situation.Options[index];
+        if (DoublesAnalysisLesson.IsServe(SelectedLesson, ShotNumber)) ChooseShot(pendingShot);
+        else awaitingDirection = true;
+    }
+
+    private void SelectShotDirection(int index)
+    {
+        if (!awaitingDirection || CurrentStage != Stage.ShotChoice || paused || index < 0 || index >= 3) return;
+        SetDirection((DoublesAnalysisLesson.Direction)index);
+        ChooseShot(pendingShot);
+        // An infeasible shot keeps the same single question and its explanatory notice visible.
+        if (CurrentStage != Stage.ShotChoice) awaitingDirection = false;
+    }
+
+    private void DrawAnalysisControls(ref System.Action action, bool wasEnabled)
+    {
+        if (configurationStep == 0)
+        {
+            GUILayout.Label("01 / 选择一个情境", titleStyle);
+            for (int i = 0; i < LessonLabels.Length; i++)
+            {
+                int index = i;
+                if (Button(LessonLabels[i])) action = () => {
+                    pendingLesson = index;
+                    LoadSituation(index);
+                    configurationStep = 1;
+                };
+            }
+            return;
+        }
+        if (configurationStep == 1)
+        {
+            GUILayout.Label("02 / 选择对手偏好", titleStyle);
+            GUILayout.Label(LessonLabels[pendingLesson], smallStyle);
+            for (int i = 0; i < OpponentLabels.Length; i++)
+            {
+                int index = i;
+                if (Button(OpponentLabels[i])) action = () => {
+                    pendingOpponent = index;
+                    ConfigureLesson((DoublesAnalysisLesson.Lesson)pendingLesson, (DoublesAnalysisLesson.OpponentStyle)pendingOpponent);
+                    configurationStep = 2;
+                };
+            }
+            return;
+        }
+
+        GUI.enabled = wasEnabled && !IsPaused;
+        switch (CurrentStage)
+        {
+            case Stage.Incoming:
+                GUILayout.Label("观察来球", titleStyle);
+                GUILayout.Label("先看清来球，触球时再做选择。", bodyStyle);
+                break;
+            case Stage.ShotChoice:
+                GUILayout.Label(awaitingDirection ? "02 / 选择回球线路" : "01 / 这一拍打什么？", titleStyle);
+                GUILayout.Label(awaitingDirection ? DoublesSituationLesson.ShotName(pendingShot) + " · 再决定打向哪里"
+                    : "结合触球高度与四人站位，选择一种球路。", smallStyle);
+                if (awaitingDirection)
+                {
+                    for (int i = 0; i < DirectionLabels.Length; i++)
+                    {
+                        int index = i;
+                        if (Button(DirectionLabels[i], 44f)) action = () => SelectShotDirection(index);
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < Situation.Options.Length; i++)
+                    {
+                        int index = i;
+                        if (Button(DoublesSituationLesson.ShotName(Situation.Options[i]), 44f))
+                            action = () => SelectShotOption(index);
+                    }
+                }
+                if (awaitingDirection && Button("重新选择球种", quiet: true)) action = () => awaitingDirection = false;
+                if (!string.IsNullOrEmpty(notice)) GUILayout.Label(notice, smallStyle);
+                break;
+            case Stage.Outgoing:
+                GUILayout.Label("观察回球", titleStyle);
+                GUILayout.Label("球到对方场区后，先安排你的回位。", bodyStyle);
+                break;
+            case Stage.RecoveryChoice:
+                GUILayout.Label(EditingPartnerPosition ? "04 / 搭档站在哪里？" : "03 / 你回到哪里？", titleStyle);
+                GUILayout.Label("点击二维球盘的己方半场，再确认这个位置。", bodyStyle);
+                GUILayout.Label(EditingPartnerPosition ? "也可用 WASD 微调搭档" : "也可用方向键微调自己", smallStyle);
+                if (Button(EditingPartnerPosition ? "确认搭档站位" : "确认我的站位", 44f, primary: true))
+                    action = () => {
+    
+                        ConfirmRecovery();
+                        hasPlannedPosition = false;
+                    };
+                break;
+            case Stage.OpponentReturn:
+                GUILayout.Label("观察对手回复", titleStyle);
+                GUILayout.Label("双方站位已确定，先看完这一次回球。", bodyStyle);
+                break;
+            case Stage.Feedback:
+            case Stage.RallyEnded:
+                GUILayout.Label("05 / 本拍结果", titleStyle);
+                if (AnalysisReport != null) GUILayout.Label(AnalysisReport.Label, bodyStyle);
+                if (!string.IsNullOrEmpty(Consequence)) GUILayout.Label(Consequence, bodyStyle);
+                if (!string.IsNullOrEmpty(Instruction)) GUILayout.Label(Instruction, smallStyle);
+                GUILayout.Space(8f);
+                if (Button("按示例触球，进入下一拍", 44f, primary: true)) action = ContinueExample;
+                if (Button("重选这一拍的球路", quiet: true)) action = CompareChoice;
+                if (Button("重选情境", quiet: true)) action = () => {
+                    configurationStep = 0;
+                    awaitingDirection = false;
+                    paused = false;
+                };
+                break;
+        }
+        GUI.enabled = wasEnabled;
+        if (IsPaused) GUILayout.Label("已暂停 · 按空格继续", smallStyle);
+    }
+
+    private void ApplyPlannedPosition()
+    {
+        if (!CanMove || paused) return;
+        if (EditingPartnerPosition) MoveMarker("PARTNER", plannedPosition);
+        else
+        {
+            Vector3 movement = plannedPosition - PlayerPosition;
+            PlayerPosition = plannedPosition;
+            MoveMarker("PLAYER", PlayerPosition);
+            UpdateFootPoseForMovement(movement);
+            movementPath.Add(PlayerPosition);
+        }
+    }
+    private void DrawOrientationCue()
+    {
+        string cue = IsMotionDemo ? DemoPhase
+            : CurrentStage == Stage.ShotChoice ? "触球高度 " + Situation.Contact.y.ToString("0.0") + " m"
+            : "第 " + ShotNumber + " 拍";
+        float width = Mathf.Max(50f, Mathf.Min(240f, PanelRect().x - 28f));
+        Rect bounds = new Rect(12f, Screen.height - 42f, width, 30f);
+        Fill(bounds, new Color(0.095f, 0.115f, 0.105f, 0.88f));
+        GUI.Label(new Rect(bounds.x + 8f, bounds.y + 4f, bounds.width - 16f, 24f), cue, smallStyle);
+    }
+
+    private void DrawTooltip()
+    {
+        if (string.IsNullOrEmpty(GUI.tooltip)) return;
+        float width = Mathf.Min(230f, Mathf.Max(60f, Screen.width - 16f));
+        float height = smallStyle.CalcHeight(new GUIContent(GUI.tooltip), width - 16f) + 12f;
+        Vector2 mouse = Event.current.mousePosition;
+        Rect bounds = new Rect(Mathf.Clamp(mouse.x - width, 8f, Mathf.Max(8f, Screen.width - width - 8f)),
+            Mathf.Clamp(mouse.y - height - 12f, 8f, Mathf.Max(8f, Screen.height - height - 8f)), width, height);
+        Fill(bounds, new Color(0.06f, 0.07f, 0.06f, 0.98f));
+        GUI.Label(new Rect(bounds.x + 8f, bounds.y + 6f, bounds.width - 16f, bounds.height - 12f), GUI.tooltip, smallStyle);
+    }
+
+    private static void Fill(Rect rect, Color color)
+    {
+        Color old = GUI.color;
+        GUI.color = color;
+        GUI.DrawTexture(rect, Texture2D.whiteTexture);
+        GUI.color = old;
+    }
+
+    private Texture2D MakeMapDotTexture()
+    {
+        const int size = 32;
+        var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) {
+            name = "Tactical 2D marker", hideFlags = HideFlags.HideAndDontSave,
+            filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
+        };
+        uiTextures.Add(texture);
+        var pixels = new Color[size * size];
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+            pixels[y * size + x] = new Color(1, 1, 1,
+                Mathf.Clamp01(size * 0.5f - Vector2.Distance(new Vector2(x + 0.5f, y + 0.5f), Vector2.one * size * 0.5f)));
+        texture.SetPixels(pixels);
+        texture.Apply(false, true);
+        return texture;
+    }
+
+    private static Vector2 MapPoint(Rect court, Vector3 position) =>
+        new Vector2(court.x + (3.05f - position.z) / 6.1f * court.width,
+            court.y + (6.7f - position.x) / 13.4f * court.height);
+
+    private void MapLine(Rect court, Vector3 from, Vector3 to, Color color, float thickness = 1.5f)
+    {
+        Vector2 a = MapPoint(court, from), b = MapPoint(court, to);
+        float half = thickness * 0.5f;
+        // Keep drawing in the panel's coordinate system. Rotating GUI.matrix also
+        // transforms IMGUI's parent clip and cuts off the far side of the court.
+        if (Mathf.Abs(a.x - b.x) < 0.01f)
+        {
+            Fill(new Rect(a.x - half, Mathf.Min(a.y, b.y) - half,
+                thickness, Mathf.Abs(b.y - a.y) + thickness), color);
+            return;
+        }
+        if (Mathf.Abs(a.y - b.y) < 0.01f)
+        {
+            Fill(new Rect(Mathf.Min(a.x, b.x) - half, a.y - half,
+                Mathf.Abs(b.x - a.x) + thickness, thickness), color);
+            return;
+        }
+        // Flight and movement paths share the same untransformed clip. Overlap
+        // small samples so diagonal routes remain continuous, including at edges.
+        int steps = Mathf.CeilToInt(Mathf.Max(Mathf.Abs(b.x - a.x), Mathf.Abs(b.y - a.y)) * 2f);
+        for (int i = 0; i <= steps; i++)
+        {
+            Vector2 point = Vector2.Lerp(a, b, i / (float)steps);
+            Fill(new Rect(point.x - half, point.y - half, thickness, thickness), color);
+        }
+    }
+
+    private void MapDot(Rect court, Vector3 position, Color color, string label, bool active = false)
+    {
+        Vector2 point = MapPoint(court, position);
+        Color previous = GUI.color;
+        float radius = active ? 10f : 8f;
+        if (active)
+        {
+            GUI.color = new Color(color.r, color.g, color.b, 0.25f);
+            GUI.DrawTexture(new Rect(point.x - 15f, point.y - 15f, 30f, 30f), mapDotTexture);
+        }
+        GUI.color = color;
+        GUI.DrawTexture(new Rect(point.x - radius, point.y - radius, radius * 2f, radius * 2f), mapDotTexture);
+        GUI.color = previous;
+        if (!string.IsNullOrEmpty(label))
+        {
+            Rect text = new Rect(Mathf.Clamp(point.x + 11f, court.x - 12f, court.xMax - 22f),
+                Mathf.Clamp(point.y - 12f, court.y, court.yMax - 20f), 42f, 24f);
+            GUI.Label(text, label, smallStyle);
+        }
+    }
+
+    private void DrawMiniMap(Rect available)
+    {
+        Fill(available, new Color(0.025f, 0.075f, 0.085f));
+        float height = Mathf.Min(available.height - 28f, (available.width - 56f) * 13.4f / 6.1f);
+        float width = height * 6.1f / 13.4f;
+        Rect court = new Rect(available.center.x - width * 0.5f, available.y + 14f, width, height);
+        Fill(court, new Color(0.055f, 0.23f, 0.19f));
+        Fill(new Rect(court.x, court.center.y, court.width, court.height * 0.5f), new Color(0.065f, 0.28f, 0.23f));
+        Color line = new Color(0.68f, 0.83f, 0.76f, 0.8f);
+        MapLine(court, new Vector3(-6.7f, 0, -3.05f), new Vector3(-6.7f, 0, 3.05f), line);
+        MapLine(court, new Vector3(6.7f, 0, -3.05f), new Vector3(6.7f, 0, 3.05f), line);
+        foreach (float z in new[] { -3.05f, -2.59f, 2.59f, 3.05f })
+            MapLine(court, new Vector3(-6.7f, 0, z), new Vector3(6.7f, 0, z), line, 1f);
+        foreach (float x in new[] { -5.94f, -1.98f, 1.98f, 5.94f })
+            MapLine(court, new Vector3(x, 0, -3.05f), new Vector3(x, 0, 3.05f), line, 1f);
+        MapLine(court, new Vector3(-6.7f, 0, 0), new Vector3(-1.98f, 0, 0), line, 1f);
+        MapLine(court, new Vector3(1.98f, 0, 0), new Vector3(6.7f, 0, 0), line, 1f);
+        MapLine(court, new Vector3(0, 0, -3.2f), new Vector3(0, 0, 3.2f), new Color(0.96f, 0.85f, 0.61f), 2.5f);
+        GUI.Label(new Rect(available.x + 8f, available.y + 4f, 48f, 22f), "对方", smallStyle);
+        GUI.Label(new Rect(available.x + 8f, available.yMax - 25f, 48f, 22f), "己方", smallStyle);
+
+        if (Response != null) MapLine(court, Situation.Contact, Response.Landing, new Color(0.96f, 0.72f, 0.30f), 2f);
+        if (SelectedReturn != null && (CurrentStage == Stage.OpponentReturn || CurrentStage == Stage.Feedback))
+            MapLine(court, SelectedReturn.Start, SelectedReturn.Contact, new Color(0.79f, 0.61f, 1f), 2f);
+        MapDot(court, PlayerPosition, new Color(0.30f, 0.68f, 1f), "你",
+            CurrentStage == Stage.RecoveryChoice && !EditingPartnerPosition);
+        MapDot(court, PartnerPosition, new Color(0.17f, 0.91f, 0.74f), "搭档",
+            CurrentStage == Stage.RecoveryChoice && EditingPartnerPosition);
+        Transform a = markers.Find("OPPONENT A"), b = markers.Find("OPPONENT B");
+        if (a != null) MapDot(court, a.localPosition, new Color(1f, 0.40f, 0.36f), "A");
+        if (b != null) MapDot(court, b.localPosition, new Color(1f, 0.68f, 0.30f), "B");
+        if (shuttle != null) MapDot(court, shuttle.localPosition, Color.white, "");
+        if (hasPlannedPosition)
+        {
+            Vector3 from = EditingPartnerPosition ? PartnerPosition : PlayerPosition;
+            MapLine(court, from, plannedPosition, new Color(1f, 0.82f, 0.45f), 2f);
+            MapDot(court, plannedPosition, new Color(1f, 0.82f, 0.45f), "选点", true);
+        }
+        // The diagram uses the same metre coordinates as the lesson model. No 3D camera or texture readback.
+        if (configurationStep >= 2 && CurrentStage == Stage.RecoveryChoice && !paused &&
+            Event.current.type == EventType.MouseDown && Event.current.button == 0 && court.Contains(Event.current.mousePosition))
+        {
+            Vector2 pointer = Event.current.mousePosition;
+            float x = 6.7f - (pointer.y - court.y) / court.height * 13.4f;
+            if (x <= -0.35f)
+            {
+                plannedPosition = new Vector3(Mathf.Clamp(x, -6.55f, -0.35f), Ground,
+                    Mathf.Clamp(3.05f - (pointer.x - court.x) / court.width * 6.1f, -2.9f, 2.9f));
+                hasPlannedPosition = true;
+                GUIUtility.keyboardControl = 0;
+                Event.current.Use();
+            }
+        }
+    }
+
+}
+
+
+

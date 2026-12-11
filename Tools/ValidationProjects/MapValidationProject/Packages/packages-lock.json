@@ -1,0 +1,182 @@
+{
+  "dependencies": {
+    "com.unity.burst": {
+      "version": "file:D:/badminton game/Library/PackageCache/com.unity.burst@2f3d916873ea",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {
+        "com.unity.mathematics": "1.2.1",
+        "com.unity.modules.jsonserialize": "1.0.0"
+      }
+    },
+    "com.unity.collections": {
+      "version": "file:D:/badminton game/Library/PackageCache/com.unity.collections@ec2c217e4cb2",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {
+        "com.unity.burst": "1.8.25",
+        "com.unity.nuget.mono-cecil": "1.11.6",
+        "com.unity.test-framework": "1.4.6",
+        "com.unity.test-framework.performance": "3.2.0"
+      }
+    },
+    "com.unity.ext.nunit": {
+      "version": "file:D:/badminton game/Library/PackageCache/com.unity.ext.nunit@44f7d31723bd",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {}
+    },
+    "com.unity.inputsystem": {
+      "version": "file:D:/badminton game/Library/PackageCache/com.unity.inputsystem@7a4e1a2a8194",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {
+        "com.unity.modules.uielements": "1.0.0"
+      }
+    },
+    "com.unity.mathematics": {
+      "version": "file:D:/badminton game/Library/PackageCache/com.unity.mathematics@981956d94fb6",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {}
+    },
+    "com.unity.nuget.mono-cecil": {
+      "version": "file:D:/badminton game/Library/PackageCache/com.unity.nuget.mono-cecil@ecb9724e46ff",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {}
+    },
+    "com.unity.render-pipelines.core": {
+      "version": "file:D:/badminton game/Library/PackageCache/com.unity.render-pipelines.core@bbba1f0c681e",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {
+        "com.unity.burst": "1.8.14",
+        "com.unity.collections": "2.4.3",
+        "com.unity.modules.terrain": "1.0.0",
+        "com.unity.modules.jsonserialize": "1.0.0"
+      }
+    },
+    "com.unity.render-pipelines.universal": {
+      "version": "file:D:/badminton game/Library/PackageCache/com.unity.render-pipelines.universal@d7774c218bdf",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {
+        "com.unity.render-pipelines.core": "17.5.0",
+        "com.unity.shadergraph": "17.5.0",
+        "com.unity.render-pipelines.universal-config": "17.5.0"
+      }
+    },
+    "com.unity.render-pipelines.universal-config": {
+      "version": "file:D:/badminton game/Library/PackageCache/com.unity.render-pipelines.universal-config@fdda01c80fe3",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {
+        "com.unity.render-pipelines.core": "17.5.0"
+      }
+    },
+    "com.unity.searcher": {
+      "version": "file:D:/badminton game/Library/PackageCache/com.unity.searcher@a463122f2c00",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {}
+    },
+    "com.unity.shadergraph": {
+      "version": "file:D:/badminton game/Library/PackageCache/com.unity.shadergraph@8d7376ec43ee",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {
+        "com.unity.render-pipelines.core": "17.5.0",
+        "com.unity.searcher": "4.9.3"
+      }
+    },
+    "com.unity.test-framework": {
+      "version": "file:D:/badminton game/Library/PackageCache/com.unity.test-framework@1405238725ab",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {
+        "com.unity.ext.nunit": "2.1.0",
+        "com.unity.modules.imgui": "1.0.0",
+        "com.unity.modules.jsonserialize": "1.0.0"
+      }
+    },
+    "com.unity.test-framework.performance": {
+      "version": "file:D:/badminton game/Library/PackageCache/com.unity.test-framework.performance@8b56083ec0f0",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {
+        "com.unity.test-framework": "1.1.33",
+        "com.unity.modules.jsonserialize": "1.0.0"
+      }
+    },
+    "com.unity.modules.animation": {
+      "version": "1.0.0",
+      "depth": 1,
+      "source": "builtin",
+      "dependencies": {}
+    },
+    "com.unity.modules.hierarchycore": {
+      "version": "1.0.0",
+      "depth": 1,
+      "source": "builtin",
+      "dependencies": {}
+    },
+    "com.unity.modules.imageconversion": {
+      "version": "1.0.0",
+      "depth": 0,
+      "source": "builtin",
+      "dependencies": {}
+    },
+    "com.unity.modules.imgui": {
+      "version": "1.0.0",
+      "depth": 0,
+      "source": "builtin",
+      "dependencies": {}
+    },
+    "com.unity.modules.jsonserialize": {
+      "version": "1.0.0",
+      "depth": 0,
+      "source": "builtin",
+      "dependencies": {}
+    },
+    "com.unity.modules.physics": {
+      "version": "1.0.0",
+      "depth": 0,
+      "source": "builtin",
+      "dependencies": {}
+    },
+    "com.unity.modules.screencapture": {
+      "version": "1.0.0",
+      "depth": 0,
+      "source": "builtin",
+      "dependencies": {
+        "com.unity.modules.imageconversion": "1.0.0"
+      }
+    },
+    "com.unity.modules.terrain": {
+      "version": "1.0.0",
+      "depth": 0,
+      "source": "builtin",
+      "dependencies": {}
+    },
+    "com.unity.modules.ui": {
+      "version": "1.0.0",
+      "depth": 1,
+      "source": "builtin",
+      "dependencies": {}
+    },
+    "com.unity.modules.uielements": {
+      "version": "1.0.0",
+      "depth": 0,
+      "source": "builtin",
+      "dependencies": {
+        "com.unity.modules.ui": "1.0.0",
+        "com.unity.modules.imgui": "1.0.0",
+        "com.unity.modules.jsonserialize": "1.0.0",
+        "com.unity.modules.hierarchycore": "1.0.0",
+        "com.unity.modules.physics": "1.0.0",
+        "com.unity.modules.animation": "1.0.0"
+      }
+    }
+  }
+}
