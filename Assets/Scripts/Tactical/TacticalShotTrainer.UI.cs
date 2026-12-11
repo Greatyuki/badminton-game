@@ -22,6 +22,10 @@ public sealed partial class TacticalShotTrainer
         public float Scale = 1f, From = 1f, Target = 1f, Started;
     }
     private Texture2D panelTexture;
+    private string toastBadge, toastText;
+    private BadgeLevel toastLevel;
+    private float toastShownAt = -10f;
+    private Stage toastTrackedStage = Stage.Incoming;
     private static readonly string[] LessonLabels = {
         "变线与下一拍", "发短球后的网前分工", "接杀后的防守转进攻", "跟进与轮转", "搭档失位后的补位"
     };
@@ -191,11 +195,13 @@ public sealed partial class TacticalShotTrainer
     private void DrawBadge(Rect rect, string text, BadgeLevel level)
     {
         Color accent = BadgeColor(level);
+        float alpha = GUI.color.a;
         Color previous = GUI.color;
-        GUI.color = new Color(accent.r, accent.g, accent.b, 0.20f);
+        GUI.color = new Color(accent.r, accent.g, accent.b, 0.20f * alpha);
         GUI.DrawTexture(rect, badgeTexture);
-        Fill(new Rect(rect.x + 1f, rect.y + 4f, 3f, rect.height - 8f), accent);
-        GUI.color = accent;
+        Fill(new Rect(rect.x + 1f, rect.y + 4f, 3f, rect.height - 8f),
+            new Color(accent.r, accent.g, accent.b, alpha));
+        GUI.color = new Color(accent.r, accent.g, accent.b, alpha);
         GUI.Label(rect, text, badgeStyle);
         GUI.color = previous;
     }
@@ -415,6 +421,16 @@ public sealed partial class TacticalShotTrainer
             }
         }
         Rect panel = PanelRect();
+        // A verdict fires a brief toast so first-person players see it without turning to the panel.
+        if (CurrentStage != toastTrackedStage)
+        {
+            toastTrackedStage = CurrentStage;
+            if (CurrentStage == Stage.Verdict)
+                ShowToast(ShotBadgeText(), ShotBadgeLevel(),
+                    "取位" + DoublesInterceptModel.PositionVerdictName(InterceptVerdict));
+            else if (CurrentStage == Stage.Feedback && AnalysisReport != null)
+                ShowToast(AnalysisReport.Label, HandlingBadgeLevel(AnalysisReport.Level), Consequence);
+        }
         if (configurationStep == 0)
         {
             // The lesson cards take the whole screen; the 3D view stays parked behind them.
@@ -457,6 +473,7 @@ public sealed partial class TacticalShotTrainer
         GUI.enabled = wasEnabled;
         DrawOrientationCue();
         DrawTooltip();
+        DrawToast();
         if (action != null)
         {
             Stage previousStage = CurrentStage;
@@ -663,6 +680,39 @@ public sealed partial class TacticalShotTrainer
         Rect bounds = new Rect(12f, Screen.height - 42f, width, 30f);
         Fill(bounds, new Color(0.095f, 0.115f, 0.105f, 0.88f));
         GUI.Label(new Rect(bounds.x + 8f, bounds.y + 4f, bounds.width - 16f, 24f), cue, smallStyle);
+    }
+
+    private void ShowToast(string badge, BadgeLevel level, string text)
+    {
+        toastBadge = badge;
+        toastLevel = level;
+        toastText = text;
+        toastShownAt = Time.realtimeSinceStartup;
+    }
+
+    // Badge plus one sentence near the top of the 3D view; holds briefly then fades.
+    private void DrawToast()
+    {
+        float age = Time.realtimeSinceStartup - toastShownAt;
+        const float hold = 1.8f, fade = 0.5f;
+        if (string.IsNullOrEmpty(toastBadge) || age < 0f || age > hold + fade) return;
+        float alpha = reduceButtonMotion
+            ? (age <= hold ? 1f : 0f)
+            : age <= 0.25f ? age / 0.25f : age <= hold ? 1f : 1f - (age - hold) / fade;
+        if (alpha <= 0f) return;
+        float textWidth = Mathf.Min(420f, bodyStyle.CalcSize(new GUIContent(toastText)).x);
+        float textHeight = bodyStyle.CalcHeight(new GUIContent(toastText), textWidth);
+        float badgeWidth = badgeStyle.CalcSize(new GUIContent(toastBadge)).x + 22f;
+        float width = badgeWidth + 10f + textWidth + 28f;
+        float height = Mathf.Max(44f, textHeight + 18f);
+        float x = Mathf.Max(12f, (PanelRect().x - width) * 0.5f);
+        Rect box = new Rect(x, 40f, width, height);
+        Color previous = GUI.color;
+        GUI.color = new Color(1f, 1f, 1f, alpha);
+        GUI.DrawTexture(box, panelTexture);
+        DrawBadge(new Rect(box.x + 12f, box.y + (height - 26f) * 0.5f, badgeWidth, 26f), toastBadge, toastLevel);
+        GUI.Label(new Rect(box.x + 12f + badgeWidth + 10f, box.y + 9f, textWidth, textHeight), toastText, bodyStyle);
+        GUI.color = previous;
     }
 
     private void DrawTooltip()
