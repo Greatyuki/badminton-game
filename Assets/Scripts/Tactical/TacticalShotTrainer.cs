@@ -566,6 +566,8 @@ public sealed partial class TacticalShotTrainer : MonoBehaviour
         flightLimit = Situation.IncomingDuration > 0f ? DoublesInterceptModel.LandingT(Situation) : 1f;
         Feedback = ShotFeedback = notice = "";
         Consequence = Instruction = "";
+        rallyBadges.Clear();
+        lastTimelineShot = 0;
         CurrentStage = Stage.Incoming;
         SetPlayerStart();
         MoveMarker("PARTNER", Situation.PartnerStart);

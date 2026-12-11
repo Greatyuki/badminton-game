@@ -28,6 +28,9 @@ public sealed partial class TacticalShotTrainer
     private BadgeLevel toastLevel;
     private float toastShownAt = -10f;
     private Stage toastTrackedStage = Stage.Incoming;
+    private readonly System.Collections.Generic.List<BadgeLevel> rallyBadges =
+        new System.Collections.Generic.List<BadgeLevel>();
+    private int lastTimelineShot;
     private static readonly string[] LessonLabels = {
         "变线与下一拍", "发短球后的网前分工", "接杀后的防守转进攻", "跟进与轮转", "搭档失位后的补位"
     };
@@ -39,10 +42,21 @@ public sealed partial class TacticalShotTrainer
         "搭档不到位时，你往哪边补。"
     };
     private const string LessonProgressKeyPrefix = "TacticalTrainer.Lesson.";
+    private const string UnlockAllKey = "TacticalTrainer.UnlockAll";
     private DoublesSituationLesson.Situation[] cardPreviews;
 
     private static int LessonProgress(int index) =>
         PlayerPrefs.GetInt(LessonProgressKeyPrefix + index + ".BestShot", 0);
+
+    // Duolingo-lite path: a lesson opens once the previous one saw at least two shots.
+    private static bool UnlockAll
+    {
+        get => PlayerPrefs.GetInt(UnlockAllKey, 0) == 1;
+        set { PlayerPrefs.SetInt(UnlockAllKey, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+
+    private static bool LessonUnlocked(int index) =>
+        UnlockAll || index == 0 || LessonProgress(index - 1) >= 2;
 
     private void RecordLessonProgress()
     {
@@ -78,11 +92,12 @@ public sealed partial class TacticalShotTrainer
         for (int i = 0; i < count; i++)
         {
             int index = i;
+            bool unlocked = LessonUnlocked(i);
             Rect card = new Rect(startX + (i % columns) * (cardWidth + gap),
                 startY + (i / columns) * (cardHeight + gap), cardWidth, cardHeight);
-            bool hover = card.Contains(Event.current.mousePosition);
+            bool hover = unlocked && card.Contains(Event.current.mousePosition);
             Color previous = GUI.color;
-            GUI.color = new Color(1f, 1f, 1f, hover ? 1f : 0.82f);
+            GUI.color = new Color(1f, 1f, 1f, !unlocked ? 0.45f : hover ? 1f : 0.82f);
             GUI.DrawTexture(card, panelTexture);
             if (hover) Fill(new Rect(card.x, card.y, card.width, 3f), new Color(0.91f, 0.65f, 0.29f));
             GUI.color = previous;
@@ -91,9 +106,10 @@ public sealed partial class TacticalShotTrainer
             DrawCardCourt(new Rect(card.x + 14f, card.y + 76f, card.width - 28f, cardHeight - 114f), cardPreviews[i]);
             int best = LessonProgress(i);
             previous = GUI.color;
-            GUI.color = best > 0 ? BadgeColor(BadgeLevel.Good) : new Color(0.72f, 0.76f, 0.74f);
+            GUI.color = !unlocked ? new Color(0.55f, 0.58f, 0.60f)
+                : best > 0 ? BadgeColor(BadgeLevel.Good) : new Color(0.72f, 0.76f, 0.74f);
             GUI.Label(new Rect(card.x + 14f, card.yMax - 30f, card.width - 28f, 22f),
-                best > 0 ? "✓ 练到第 " + best + " 拍" : "还没练过", smallStyle);
+                !unlocked ? "完成上一情境 2 拍后解锁" : best > 0 ? "✓ 练到第 " + best + " 拍" : "还没练过", smallStyle);
             GUI.color = previous;
             if (GUI.enabled && hover && Event.current.type == EventType.MouseDown && Event.current.button == 0)
             {
@@ -105,8 +121,13 @@ public sealed partial class TacticalShotTrainer
                 Event.current.Use();
             }
         }
-        GUI.Label(new Rect(margin, startY + rows * (cardHeight + gap) + 4f, Screen.width - margin * 2f, 24f),
+        float bottomY = startY + rows * (cardHeight + gap) + 4f;
+        GUI.Label(new Rect(margin, bottomY, Screen.width - margin * 2f, 24f),
             "点击卡片后，再选对手偏好", smallStyle);
+        GUILayout.BeginArea(new Rect(margin, bottomY + 26f, 340f, 62f));
+        GUILayout.Label("自由练习模式：所有情境直接可选", smallStyle);
+        if (Button(UnlockAll ? "已开启 · 点击关闭" : "已关闭 · 点击开启", 28f, quiet: true)) UnlockAll = !UnlockAll;
+        GUILayout.EndArea();
     }
 
     // Static opening formation of a lesson, drawn with the same metre coordinates as the live map.
@@ -428,8 +449,16 @@ public sealed partial class TacticalShotTrainer
         {
             toastTrackedStage = CurrentStage;
             if (CurrentStage == Stage.Verdict)
+            {
                 ShowToast(ShotBadgeText(), ShotBadgeLevel(),
                     "取位" + DoublesInterceptModel.PositionVerdictName(InterceptVerdict));
+                // One timeline entry per shot; retries of the same shot do not duplicate it.
+                if (ShotNumber > lastTimelineShot)
+                {
+                    rallyBadges.Add(ShotBadgeLevel());
+                    lastTimelineShot = ShotNumber;
+                }
+            }
             else if (CurrentStage == Stage.Feedback && AnalysisReport != null)
                 ShowToast(AnalysisReport.Label, HandlingBadgeLevel(AnalysisReport.Level), Consequence);
         }
@@ -641,6 +670,23 @@ public sealed partial class TacticalShotTrainer
                 if (AnalysisReport != null)
                     DrawBadge(BadgeRect(AnalysisReport.Label), AnalysisReport.Label,
                         HandlingBadgeLevel(AnalysisReport.Level));
+                // Game Review style timeline: every judged shot of this rally in order.
+                if (rallyBadges.Count >= 2)
+                {
+                    GUILayout.Space(4f);
+                    GUILayout.Label("本回合时间线", smallStyle);
+                    Rect timeline = GUILayoutUtility.GetRect(80f, 28f, GUILayout.ExpandWidth(true));
+                    float badgeX = timeline.x;
+                    for (int i = 0; i < rallyBadges.Count; i++)
+                    {
+                        string text = "第" + (i + 1) + "拍";
+                        float badgeWidth = badgeStyle.CalcSize(new GUIContent(text)).x + 16f;
+                        if (badgeX + badgeWidth > timeline.xMax) break;
+                        DrawBadge(new Rect(badgeX, timeline.y, badgeWidth, 26f), text, rallyBadges[i]);
+                        badgeX += badgeWidth + 6f;
+                    }
+                    GUILayout.Space(6f);
+                }
                 if (!string.IsNullOrEmpty(Consequence)) GUILayout.Label(Consequence, bodyStyle);
                 if (!string.IsNullOrEmpty(Instruction)) GUILayout.Label(Instruction, smallStyle);
                 GUILayout.Space(8f);
